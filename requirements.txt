@@ -1,0 +1,10 @@
+# Versions used to verify the code.
+numpy==2.2.6
+scipy==1.15.3
+pandas==2.3.3
+statsmodels==0.14.4
+scikit-learn==1.7.2
+matplotlib==3.10.9
+# The multiple-imputation comparators additionally need R with the package mice
+# (simulations and Intern Health Study) and cmdstanr with a CmdStan installation
+# (Simulation I).

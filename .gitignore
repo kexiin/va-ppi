@@ -1,0 +1,5 @@
+.DS_Store
+__pycache__/
+simulations/raw*/
+figures/*.pdf
+real_data/data/
