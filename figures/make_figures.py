@@ -47,7 +47,7 @@ def line_grid(data, x, params, styles, constants, grid, xlabel, xticks, output, 
               width_steps=None, legend_bottom=0.115, xlabel_y=0.085):
     """Rows: CI width, coverage, relative bias; columns: parameters.
     `constants` are methods that do not use predictions (horizontal lines)."""
-    data = data.copy()
+    data = data[data.method.isin(styles) & data.param.isin(params)].copy()
     data["x"] = data[x]
     for method in constants:          # draw the prediction-free methods as constants
         rows = data[data.method == method].sort_values("x").drop_duplicates("param")
@@ -97,15 +97,19 @@ def line_grid(data, x, params, styles, constants, grid, xlabel, xticks, output, 
 
 
 def simulation_1():
+    s1 = pd.read_csv(RESULTS / "sim1.csv")
+    s1_5000 = s1[s1.n == 5000]
     sigmas = [0, 0.2, 0.5, 1, 2, 3, 4, 5]
     constants = ["Oracle", "MI (MICE)", "MI (correct)", "WOV"]
-    line_grid(pd.read_csv(RESULTS / "sim1_noise.csv"), "sigma", SIM1_PARAMS, SIM1_STYLE, constants, sigmas,
+    noise = s1_5000[s1_5000["lambda"].isna() | (s1_5000["lambda"] == 0)]
+    line_grid(noise, "sigma", SIM1_PARAMS, SIM1_STYLE, constants, sigmas,
               r"Prediction noise $\sigma_{\mathrm{pred}}$", range(6), "sim1_prediction_noise.pdf", (12.48, 10.2))
     lambdas = [0, 0.1, 0.2, 0.5, 1, 1.5, 2, 3, 4, 5]
-    line_grid(pd.read_csv(RESULTS / "sim1_bias.csv"), "lambda", SIM1_PARAMS, SIM1_STYLE, constants, lambdas,
+    bias = s1_5000[s1_5000["sigma"].isna() | (s1_5000["sigma"] == 0.5)]
+    line_grid(bias, "lambda", SIM1_PARAMS, SIM1_STYLE, constants, lambdas,
               r"Prediction bias $\lambda$", range(6), "sim1_prediction_bias.pdf", (12.48, 10.2))
 
-    data = pd.read_csv(RESULTS / "sim1_n.csv")
+    data = s1[s1["sigma"].isna() | (s1["sigma"].isin([0.5, 2.0]) & (s1["lambda"] == 0))].copy()
     styles = {m: SIM1_STYLE[m] for m in constants}
     for method, key, marker in (("VA-PPI-F", "f", "o"), ("VA-PPI-M", "m", "v")):
         for sigma, suffix in ((0.5, ""), (2.0, "2")):
@@ -232,12 +236,13 @@ def dr_heatmaps():
 
 def whole_trajectory_numbers():
     """Numbers quoted in the Supplementary Material (whole-trajectory estimators, Simulation I)."""
-    data = pd.read_csv(RESULTS / "sim1_whole_trajectory.csv")
+    data = pd.read_csv(RESULTS / "sim1.csv")
+    data = data[data.n == 5000]
     noise_grid = data["lambda"] == 0
     bias_grid = data["sigma"] == 0.5
     common = noise_grid & bias_grid
     for ref in ("F", "M"):
-        sub = data.method.str.startswith(f"VA-PPI-{ref}")
+        sub = data.method.str.startswith(f"VA-PPI-{ref} (whole trajectory")
         print(f"VA-PPI-{ref} (whole trajectory): max |relative bias| = "
               f"{data.loc[sub, 'relative_bias_pct'].abs().max():.2f}%")
         for name, grid in (("noise grid", noise_grid), ("bias grid", bias_grid), ("sigma=0.5, lambda=0", common)):

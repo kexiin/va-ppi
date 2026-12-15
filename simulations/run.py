@@ -1,22 +1,19 @@
 """Run replications of one simulation setting, or summarize saved replications.
 
 Examples
-  python run.py sim1 --sigma 0.5 --reps 0 1000 --mi          # Simulation I, prediction-noise grid
-  python run.py sim1 --sigma 0.5 --lam 2 --reps 0 1000       # Simulation I, conditional-bias grid
-  python run.py sim1 --sigma 2 --n 500 --reps 0 1000 --mi    # Simulation I, sample-size grid
-  python run.py sim1-whole --sigma 0.5 --reps 0 1000         # Simulation I, whole-trajectory estimators
-  python run.py sim2 --sigma 0.5 --reps 0 1000 [--mi]        # Simulation II
-  python run.py dr --reps 0 1000                             # DR extension
-  python run.py summarize                                    # all Monte Carlo summaries -> ../results
+  python run.py sim1 --sigma 0.5 --whole --reps 0 1000
+  python run.py sim1 --sigma 0.5 --lam 2 --whole --reps 0 1000
+  python run.py sim1 --sigma 0 --mi --reps 0 1000
+  python run.py sim1 --n 500 --sigma 2 --reps 0 1000
+  python run.py sim2 --sigma 0.5 --reps 0 1000 [--mi]
+  python run.py dr --reps 0 1000
+  python run.py summarize                                    # raw/{sim1,sim2,dr} -> ../results
   python run.py describe --reps 0 1000                       # Simulation I observation rates
 
 Each simulation call writes <out>/<study>/<setting>_reps<a>-<b>.csv (one row per
 replication, estimator and parameter). Replications are independent, so ranges
 can be run in parallel and summarized together.
-
-`summarize` reads the folders written by the commands in README.md (raw/,
-raw_mi/, raw_n/, raw_n_mi/) and writes the files of results/ that
-figures/make_figures.py reads."""
+"""
 
 import argparse
 from pathlib import Path
@@ -26,23 +23,19 @@ import pandas as pd
 
 import dr
 import sim1
-import sim1_whole_trajectory
 import sim2
 from common import summarize
 
 STUDIES = {
-    "sim1": (lambda a, r: sim1.run_replication(r, a.n, a.sigma, a.lam, a.mi), 5000),
-    "sim1-whole": (lambda a, r: sim1_whole_trajectory.run_replication(r, a.n, a.sigma, a.lam), 5000),
+    "sim1": (lambda a, r: sim1.run_replication(r, a.n, a.sigma, a.lam, a.mi, a.whole), 5000),
     "sim2": (lambda a, r: sim2.run_replication(r, a.n, a.sigma, a.mi), 50_000),
     "dr": (lambda a, r: dr.run_replication(r, a.n), 5000),
 }
-SETTINGS = {"sim1": ("n", "sigma", "lambda"), "sim1-whole": ("n", "sigma", "lambda"),
-            "sim2": ("n", "sigma"), "dr": ("n",)}
+SETTINGS = {"sim1": ("n", "sigma", "lambda"), "sim2": ("n", "sigma"), "dr": ("n",)}
 SETTING = ["n", "sigma", "lambda", "mechanism", "obs_model", "q", "prediction"]
 MI_METHODS = ["MI (MICE)", "MI (correct)"]
-# Methods that do not use the predictions, and so do not depend on sigma or lambda
-PREDICTION_FREE = ["Oracle", "WOV", "WCC", "WOV (pairwise)", *MI_METHODS]
-SIM1_FIGURE_PARAMS = ["Time", "x1", "x2"]       # coefficients shown in the Simulation I figures
+PREDICTION_FREE = ["Oracle", "WOV", "WCC", "WOV (pairwise)",
+                   "WCC (whole trajectory, IND)", "WCC (whole trajectory, EX)", *MI_METHODS]
 
 
 def run(args):
@@ -58,64 +51,62 @@ def run(args):
     out = Path(args.out) / args.study
     out.mkdir(parents=True, exist_ok=True)
     name = "_".join(f"{k}{v}" for k, v in setting.items())
-    name += f"{'_mi' if args.mi else ''}_reps{args.reps[0]}-{args.reps[1]}.csv"
+    if args.whole:
+        name += "_whole"
+    if args.mi:
+        name += "_mi"
+    name += f"_reps{args.reps[0]}-{args.reps[1]}.csv"
     pd.DataFrame(rows).to_csv(out / name, index=False)
 
 
 # ---------------------------------------------------------------------------
 # Monte Carlo summaries
 # ---------------------------------------------------------------------------
-def read_replications(folder, mi_only=False):
-    """All replication files of one folder. MI rows are taken only from the
-    `--mi` runs (mi_only=True); the other rows only from the runs without MI."""
+def read_replications(folder):
+    """Read all replication CSVs in `folder`. When both `--mi` and non-`--mi`
+    runs are present, `_mi_` files supply only the MI rows."""
     files = sorted(Path(folder).glob("*.csv"))
     if not files:
         raise FileNotFoundError(f"no replication files in {folder}")
-    raw = pd.concat([pd.read_csv(f, keep_default_na=False, na_values=[""]) for f in files], ignore_index=True)
-    return raw[raw.method.isin(MI_METHODS) == mi_only]
+    has_non_mi = any("_mi_" not in f.name for f in files)
+    parts = []
+    for f in files:
+        df = pd.read_csv(f, keep_default_na=False, na_values=[""])
+        if has_non_mi:
+            df = df[df.method.isin(MI_METHODS) == ("_mi_" in f.name)]
+        parts.append(df)
+    return pd.concat(parts, ignore_index=True)
 
 
-def mc_summary(raw, module, pool=True, params=None, variance_ratio=False):
+def mc_summary(raw, module, pool=True, variance_ratio=False):
     """Relative bias, coverage and CI width per setting, estimator and parameter.
 
     With pool=True, prediction-free methods get empty sigma / lambda and are
-    summarized once per sample size (they are identical across these settings)."""
+    summarized once per sample size."""
     raw = raw.copy()
-    if params is not None:
-        raw = raw[raw.param.isin(params)]
     by = [c for c in SETTING if c in raw.columns]
     raw[by] = raw[by].astype(object).where(raw[by].notna(), "")
     if pool:
         free = raw.method.isin(PREDICTION_FREE)
         raw.loc[free, [c for c in ("sigma", "lambda") if c in raw.columns]] = ""
-        raw = raw.drop_duplicates([*by, "rep", "method", "param"])
+    raw = raw.drop_duplicates([*by, "rep", "method", "param"])
     truth = dict(zip(module.PARAMS, module.THETA))
     return summarize(raw, truth, by, variance_ratio)
 
 
-def summarize_all(root, results):
-    """Write the six simulation summaries in results/ from the replication folders."""
-    root, results = Path(root), Path(results)
+def summarize_all(raw_root, results):
+    """Write results/{sim1,sim2,dr}.csv from the replication folders in `raw_root`."""
+    raw_root, results = Path(raw_root), Path(results)
     results.mkdir(parents=True, exist_ok=True)
-
-    def both(study, folder="raw", mi_folder="raw_mi"):
-        return pd.concat([read_replications(root / folder / study),
-                          read_replications(root / mi_folder / study, mi_only=True)], ignore_index=True)
-
-    free = lambda d: d.method.isin(PREDICTION_FREE)
-    s1 = both("sim1")
-    out = {
-        "sim1_noise.csv": mc_summary(s1[free(s1) | (s1["lambda"] == 0)], sim1, params=SIM1_FIGURE_PARAMS),
-        "sim1_bias.csv": mc_summary(s1[free(s1) | (s1["sigma"] == 0.5)], sim1, params=SIM1_FIGURE_PARAMS),
-        "sim1_n.csv": mc_summary(both("sim1", "raw_n", "raw_n_mi"), sim1, params=SIM1_FIGURE_PARAMS),
-        "sim1_whole_trajectory.csv": mc_summary(read_replications(root / "raw" / "sim1-whole"), sim1,
-                                                pool=False, variance_ratio=True),
-        "sim2.csv": mc_summary(both("sim2"), sim2),
-        "dr.csv": mc_summary(read_replications(root / "raw" / "dr"), sim1, pool=False),
-    }
-    for name, frame in out.items():
-        frame.to_csv(results / name, index=False)
-        print("wrote", results / name)
+    specs = (
+        ("sim1.csv", "sim1", sim1, True, True),
+        ("sim2.csv", "sim2", sim2, True, False),
+        ("dr.csv", "dr", sim1, False, False),
+    )
+    for filename, folder, module, pool, var_ratio in specs:
+        frame = mc_summary(read_replications(raw_root / folder), module, pool=pool, variance_ratio=var_ratio)
+        frame.to_csv(results / filename, index=False)
+        print("wrote", results / filename)
 
 
 def main():
@@ -126,13 +117,13 @@ def main():
     parser.add_argument("--lam", type=float, default=0.0, help="Sim I conditional prediction bias")
     parser.add_argument("--n", type=int, default=None)
     parser.add_argument("--reps", type=int, nargs=2, default=(0, 1000), metavar=("FIRST", "STOP"))
+    parser.add_argument("--whole", action="store_true", help="Sim I: also run whole-trajectory estimators")
     parser.add_argument("--mi", action="store_true", help="also run the two MI comparators (needs R)")
-    parser.add_argument("--out", default="raw", help="output folder of the replications")
-    parser.add_argument("--root", default=".", help="summarize: folder containing raw/, raw_mi/, ...")
+    parser.add_argument("--out", default="raw", help="output folder of the replications (or input folder for summarize)")
     parser.add_argument("--results", default="../results", help="summarize: output folder")
     args = parser.parse_args()
     if args.study == "summarize":
-        return summarize_all(args.root, args.results)
+        return summarize_all(args.out, args.results)
     if args.study == "describe":
         return sim1.describe_missingness(args.reps, args.n or 5000)
     return run(args)
