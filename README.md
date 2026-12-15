@@ -44,8 +44,8 @@ for s in 0 0.2 0.5 1 2 3 4 5;       do python run.py sim1 --sigma $s --whole; do
 for l in 0.1 0.2 0.5 1 1.5 2 3 4 5; do python run.py sim1 --sigma 0.5 --lam $l --whole; done
 python run.py sim1 --sigma 0 --mi
 for n in 100 200 500 1000 2000 3000 4000; do
-  for s in 0.5 2; do python run.py sim1 --n $n --sigma $s; done
-  python run.py sim1 --n $n --sigma 0 --mi
+  python run.py sim1 --n $n --sigma 0.5 --mi
+  python run.py sim1 --n $n --sigma 2
 done
 
 # Simulation II and double-robustness study
@@ -59,7 +59,7 @@ python run.py summarize
 
 ## Intern Health Study analysis
 
-De-identified Intern Health Study data may be requested from the [Intern Health Study team](https://www.internhealthstudy.org/) (Sen et al., 2010; Fang et al., 2022) subject to a Data and Materials Distribution Agreement. Given the raw data directory `<IHS_DIR>` (containing `IHSdata_survey2021to2024_05192026.csv`, `2023 IHS/Survey/IHSdata_2023_07162024.csv`, and the 2021--2024 daily mood and wearable-sleep files), run from `real_data/`:
+De-identified Intern Health Study data may be requested from the [Intern Health Study team](https://www.internhealthstudy.org/) subject to a Data and Materials Distribution Agreement. Given the raw data directory `<IHS_DIR>` (containing `IHSdata_survey2021to2024_05192026.csv`, `2023 IHS/Survey/IHSdata_2023_07162024.csv`, and the 2021--2024 daily mood and wearable-sleep files), run from `real_data/`:
 
 ```bash
 python features.py --raw "<IHS_DIR>" --out data
@@ -72,7 +72,7 @@ python analysis.py --survey "<IHS_DIR>/IHSdata_survey2021to2024_05192026.csv" \
 ## Citation
 
 ```bibtex
-@article{li2026longitudinal,
+@article{li2026longitudinalppi,
   title   = {Longitudinal Prediction-Powered Inference},
   author  = {Li, Kexin and Chen, Xingran and Wu, Zhenke},
   journal = {arXiv preprint arXiv:2612.15781},

@@ -19,6 +19,7 @@ import argparse
 from pathlib import Path
 import warnings
 
+import numpy as np
 import pandas as pd
 
 import dr
@@ -33,9 +34,8 @@ STUDIES = {
 }
 SETTINGS = {"sim1": ("n", "sigma", "lambda"), "sim2": ("n", "sigma"), "dr": ("n",)}
 SETTING = ["n", "sigma", "lambda", "mechanism", "obs_model", "q", "prediction"]
-MI_METHODS = ["MI (MICE)", "MI (correct)"]
 PREDICTION_FREE = ["Oracle", "WOV", "WCC", "WOV (pairwise)",
-                   "WCC (whole trajectory, IND)", "WCC (whole trajectory, EX)", *MI_METHODS]
+                   "WCC (whole trajectory, IND)", "WCC (whole trajectory, EX)", "MI (MICE)", "MI (correct)"]
 
 
 def run(args):
@@ -63,19 +63,11 @@ def run(args):
 # Monte Carlo summaries
 # ---------------------------------------------------------------------------
 def read_replications(folder):
-    """Read all replication CSVs in `folder`. When both `--mi` and non-`--mi`
-    runs are present, `_mi_` files supply only the MI rows."""
+    """Read all replication CSVs in `folder`."""
     files = sorted(Path(folder).glob("*.csv"))
     if not files:
         raise FileNotFoundError(f"no replication files in {folder}")
-    has_non_mi = any("_mi_" not in f.name for f in files)
-    parts = []
-    for f in files:
-        df = pd.read_csv(f, keep_default_na=False, na_values=[""])
-        if has_non_mi:
-            df = df[df.method.isin(MI_METHODS) == ("_mi_" in f.name)]
-        parts.append(df)
-    return pd.concat(parts, ignore_index=True)
+    return pd.concat([pd.read_csv(f, keep_default_na=False, na_values=[""]) for f in files], ignore_index=True)
 
 
 def mc_summary(raw, module, pool=True, variance_ratio=False):
@@ -83,6 +75,8 @@ def mc_summary(raw, module, pool=True, variance_ratio=False):
 
     With pool=True, prediction-free methods get empty sigma / lambda and are
     summarized once per sample size."""
+    if not np.isfinite(raw[["estimate", "se", "critical"]].to_numpy(float)).all():
+        raise ValueError("non-finite estimate, standard error or critical value in replications")
     raw = raw.copy()
     by = [c for c in SETTING if c in raw.columns]
     raw[by] = raw[by].astype(object).where(raw[by].notna(), "")
@@ -97,14 +91,15 @@ def mc_summary(raw, module, pool=True, variance_ratio=False):
 def summarize_all(raw_root, results):
     """Write results/{sim1,sim2,dr}.csv from the replication folders in `raw_root`."""
     raw_root, results = Path(raw_root), Path(results)
-    results.mkdir(parents=True, exist_ok=True)
     specs = (
         ("sim1.csv", "sim1", sim1, True, True),
         ("sim2.csv", "sim2", sim2, True, False),
         ("dr.csv", "dr", sim1, False, False),
     )
-    for filename, folder, module, pool, var_ratio in specs:
-        frame = mc_summary(read_replications(raw_root / folder), module, pool=pool, variance_ratio=var_ratio)
+    frames = [(filename, mc_summary(read_replications(raw_root / folder), module, pool=pool, variance_ratio=var_ratio))
+              for filename, folder, module, pool, var_ratio in specs]
+    results.mkdir(parents=True, exist_ok=True)
+    for filename, frame in frames:
         frame.to_csv(results / filename, index=False)
         print("wrote", results / filename)
 
